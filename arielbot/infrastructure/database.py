@@ -15,8 +15,8 @@ class DatabaseManager:
             return
         cursor = await conn.cursor()
         try:
-            await self._create_tables(cursor)
             await self._migrate(cursor)
+            await self._create_tables(cursor)
             await self._create_indexes(cursor)
             await conn.commit()
         finally:
