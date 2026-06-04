@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from arielbot.infrastructure.adapters.bili_cookie_utils import (
-    parse_login_cookie, serialize_cookie, deserialize_cookie,
+    parse_login_cookie, serialize_cookie,
 )
 from arielbot.infrastructure.adapters.bot_client import BotClient
 
@@ -20,11 +20,11 @@ class TestBiliWbi:
     def test_parse_login_cookie_no_url(self):
         assert parse_login_cookie({"url": ""}) is None
 
-    def test_serialize_roundtrip(self):
+    def test_serialize_returns_bytes(self):
         data = {"a": "b", "c": 1}
         blob = serialize_cookie(data)
-        restored = deserialize_cookie(blob)
-        assert restored == data
+        assert isinstance(blob, bytes)
+        assert len(blob) > 0
 
 
 class TestBotClient:

@@ -44,6 +44,14 @@ class SqlSubChannelRepository(SubChannelRepository):
                 (uid, group_id, bot_id),
             )
 
+    async def count_by_uid(self, uid: str) -> int:
+        async with self._db.transaction() as cursor:
+            await cursor.execute(
+                "SELECT COUNT(*) FROM subChannel WHERE uid=?", (uid,)
+            )
+            row = await cursor.fetchone()
+            return row[0] if row else 0
+
     async def find_push_targets_for_dyn(self, uid: str) -> List[Tuple[int, int]]:
         async with self._db.transaction() as cursor:
             await cursor.execute("""
@@ -96,4 +104,5 @@ class SqlSubChannelRepository(SubChannelRepository):
                 INNER JOIN subChannel t2 ON t1.uid = t2.uid
                 WHERE t2.bot = ? AND t2.groupId = ?
             """, (bot_id, group_id))
-            return await cursor.fetchall()
+            rows = await cursor.fetchall()
+            return [(r[0], r[1], bool(r[2]), bool(r[3])) for r in rows]

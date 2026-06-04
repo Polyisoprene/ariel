@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "arielBot"
-version = "0.7.3"
+version = "0.7.5"
 description = ""
 authors = ["Polyisoprene <lzxder@outlook.com>"]
 license = "MIT"
@@ -19,7 +19,8 @@ pypng = "^0.20220715.0"
 dynrender-skia = "^0.3.0"
 nonebot-plugin-apscheduler = "^0.5.0"
 python-dotenv = "^1.0"
-dynamicadaptor = "^0.5.5"
+dynamicadaptor = "^0.6.0"
+aiofiles = "^25.1.0"
 
 [tool.poetry.group.dev.dependencies]
 nb-cli = "^1.7.2"

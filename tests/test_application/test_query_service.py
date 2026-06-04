@@ -62,21 +62,26 @@ def mock_sub_list_renderer():
 
 
 @pytest.fixture
-def service(mock_api, mock_dyn_cache, mock_channel_repo, mock_dyn_renderer, mock_sub_list_renderer):
-    return QueryService(mock_api, mock_dyn_cache, mock_channel_repo, mock_dyn_renderer, mock_sub_list_renderer)
+def mock_help_renderer():
+    return AsyncMock()
+
+
+@pytest.fixture
+def service(mock_api, mock_dyn_cache, mock_channel_repo, mock_dyn_renderer, mock_sub_list_renderer, mock_help_renderer):
+    return QueryService(mock_api, mock_dyn_cache, mock_channel_repo, mock_dyn_renderer, mock_sub_list_renderer, mock_help_renderer)
 
 
 class TestGetDynImage:
     async def test_cache_hit(self, service, mock_dyn_cache, mock_dyn_renderer):
         dyn = FakeDynamic(message_id="123", header=FakeHeader(name="up"))
-        mock_dyn_cache.exists.return_value = pickle.dumps(dyn)
+        mock_dyn_cache.find.return_value = pickle.dumps(dyn)
         mock_dyn_renderer.render.return_value = b"img"
         result = await service.get_dyn_image("123")
         assert result == b"img"
         service._api.get_dynamic_by_id.assert_not_called()
 
     async def test_cache_miss_fetch_and_render(self, service, mock_api, mock_dyn_cache, mock_dyn_renderer):
-        mock_dyn_cache.exists.return_value = None
+        mock_dyn_cache.find.return_value = None
         dyn = FakeDynamic(message_id="123", header=FakeHeader(name="up"))
         mock_api.get_dynamic_by_id.return_value = dyn
         mock_dyn_renderer.render.return_value = b"img"
@@ -85,7 +90,7 @@ class TestGetDynImage:
         mock_dyn_cache.save.assert_called_once()
 
     async def test_cache_miss_api_returns_none(self, service, mock_api, mock_dyn_cache):
-        mock_dyn_cache.exists.return_value = None
+        mock_dyn_cache.find.return_value = None
         mock_api.get_dynamic_by_id.return_value = None
         result = await service.get_dyn_image("123")
         assert result is None
@@ -98,18 +103,18 @@ class TestGetDynImageUrls:
             header=FakeHeader(name="up"),
             major=FakeMajor(type="MAJOR_TYPE_OPUS", opus=FakeOpus(pics=[FakePic(url="http://img.url")])),
         )
-        mock_dyn_cache.exists.return_value = pickle.dumps(dyn)
+        mock_dyn_cache.find.return_value = pickle.dumps(dyn)
         result = await service.get_dyn_image_urls("123")
         assert result == ["http://img.url"]
 
     async def test_cache_hit_no_images(self, service, mock_dyn_cache):
         dyn = FakeDynamic(message_id="123", header=FakeHeader(name="up"), major=FakeMajor(type="OTHER"))
-        mock_dyn_cache.exists.return_value = pickle.dumps(dyn)
+        mock_dyn_cache.find.return_value = pickle.dumps(dyn)
         result = await service.get_dyn_image_urls("123")
         assert result == []
 
     async def test_cache_miss_api_none(self, service, mock_api, mock_dyn_cache):
-        mock_dyn_cache.exists.return_value = None
+        mock_dyn_cache.find.return_value = None
         mock_api.get_dynamic_by_id.return_value = None
         result = await service.get_dyn_image_urls("123")
         assert result is None
@@ -122,13 +127,14 @@ class TestGetSubList:
         assert result is None
 
     async def test_has_data(self, service, mock_channel_repo, mock_sub_list_renderer):
-        mock_channel_repo.list_by_group.return_value = [("1", "name", 1, 1)]
+        mock_channel_repo.list_by_group.return_value = [("1", "name", True, True)]
         mock_sub_list_renderer.render.return_value = b"img"
         result = await service.get_sub_list(1, 2)
         assert result == b"img"
 
 
 class TestGetHelpImage:
-    async def test_returns_url(self, service):
+    async def test_returns_rendered_bytes(self, service, mock_help_renderer):
+        mock_help_renderer.render.return_value = b"PNG_FAKE_DATA"
         result = await service.get_help_image()
-        assert "hdslb.com" in result
+        assert result == b"PNG_FAKE_DATA"

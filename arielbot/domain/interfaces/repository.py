@@ -16,6 +16,10 @@ class SubTargetRepository(ABC):
     async def update(self, nickname: str, uid: str) -> None:
         ...
 
+    @abstractmethod
+    async def delete(self, uid: str) -> None:
+        ...
+
 
 class SubChannelRepository(ABC):
     @abstractmethod
@@ -33,6 +37,10 @@ class SubChannelRepository(ABC):
 
     @abstractmethod
     async def delete(self, uid: str, group_id: int, bot_id: int) -> None:
+        ...
+
+    @abstractmethod
+    async def count_by_uid(self, uid: str) -> int:
         ...
 
     @abstractmethod

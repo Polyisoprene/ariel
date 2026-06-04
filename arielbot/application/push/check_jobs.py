@@ -1,4 +1,5 @@
 import pickle
+from typing import Any
 from nonebot import logger
 from arielbot.domain.events import DynamicDetected, LiveStatusChanged
 from arielbot.domain.interfaces.api import BiliContentAPI
@@ -30,38 +31,44 @@ class DynCheckJob:
         if follow_dynamic_list is None:
             return
         for dynamic in follow_dynamic_list:
-            cached = await self._dyn_cache_repo.exists(dynamic.message_id)
-            if cached:
-                continue
-            logger.info(
-                f"检测到{dynamic.header.name}的新动态: {dynamic.message_id}"
-            )
-            targets = await self._sub_channel_repo.find_push_targets_for_dyn(
-                dynamic.header.mid
-            )
-            if not targets:
-                logger.info("没有需要推送的群，跳过该动态")
-                await self._dyn_cache_repo.save(
-                    dynamic.message_id, dynamic.header.name, pickle.dumps(dynamic)
-                )
-                await self._target_repo.update(
-                    dynamic.header.name, dynamic.header.mid
-                )
-                continue
-            rendered = await self._dyn_renderer.render(dynamic)
+            try:
+                await self._process_dynamic(dynamic)
+            except Exception as e:
+                logger.error(f"处理动态 {dynamic.message_id} 失败: {e}")
+
+    async def _process_dynamic(self, dynamic: Any) -> None:
+        cached = await self._dyn_cache_repo.exists(dynamic.message_id)
+        if cached:
+            return
+        logger.info(
+            f"检测到{dynamic.header.name}的新动态: {dynamic.message_id}"
+        )
+        targets = await self._sub_channel_repo.find_push_targets_for_dyn(
+            dynamic.header.mid
+        )
+        if not targets:
+            logger.info("没有需要推送的群，跳过该动态")
             await self._dyn_cache_repo.save(
                 dynamic.message_id, dynamic.header.name, pickle.dumps(dynamic)
             )
             await self._target_repo.update(
                 dynamic.header.name, dynamic.header.mid
             )
-            await self._event_bus.publish(DynamicDetected(
-                dynamic=dynamic,
-                dyn_id=dynamic.message_id,
-                uname=dynamic.header.name,
-                targets=targets,
-                rendered_image=rendered,
-            ))
+            return
+        rendered = await self._dyn_renderer.render(dynamic)
+        await self._dyn_cache_repo.save(
+            dynamic.message_id, dynamic.header.name, pickle.dumps(dynamic)
+        )
+        await self._target_repo.update(
+            dynamic.header.name, dynamic.header.mid
+        )
+        await self._event_bus.publish(DynamicDetected(
+            dynamic=dynamic,
+            dyn_id=dynamic.message_id,
+            uname=dynamic.header.name,
+            targets=targets,
+            rendered_image=rendered,
+        ))
 
 
 class LiveCheckJob:

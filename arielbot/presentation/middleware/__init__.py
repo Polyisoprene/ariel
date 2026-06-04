@@ -16,11 +16,11 @@ def make_bot_is_active_rule(bot_status_service: BotStatusService) -> Callable[[G
 def register_lifecycle_hooks(driver: Driver, event_bus: EventBus) -> None:
     @driver.on_bot_connect
     async def _(bot: Bot) -> None:
-        await event_bus.publish(BotConnected(bot.self_id))
+        await event_bus.publish(BotConnected(int(bot.self_id)))
 
     @driver.on_bot_disconnect
     async def _(bot: Bot) -> None:
-        await event_bus.publish(BotDisconnected(bot.self_id))
+        await event_bus.publish(BotDisconnected(int(bot.self_id)))
 
     @driver.on_shutdown
     async def _() -> None:

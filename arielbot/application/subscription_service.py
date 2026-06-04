@@ -16,7 +16,7 @@ class SubscriptionService:
             ch = await self._channel_repo.get(uid, group_id, bot_id)
             if ch:
                 if not ch.live_active or not ch.dyn_active:
-                    await self._channel_repo.update(1, 1, uid, group_id, bot_id)
+                    await self._channel_repo.update(True, True, uid, group_id, bot_id)
                     return f"成功添加订阅 --> {target.nickname}({uid})"
                 else:
                     return f"本群已订阅过 --> {target.nickname}({uid})"
@@ -27,6 +27,8 @@ class SubscriptionService:
             uid_info = await self._api.get_user_info(uid)
             if isinstance(uid_info, str):
                 return uid_info
+            if uid_info is None:
+                return "获取UP信息失败"
             card = uid_info.get("card")
             if not card or "name" not in card:
                 return "未找到相关UP信息"
@@ -43,6 +45,10 @@ class SubscriptionService:
         if not ch:
             return f"本群没有订阅 --> {uid}"
         await self._channel_repo.delete(uid, group_id, bot_id)
+        remaining = await self._channel_repo.count_by_uid(uid)
+        if remaining == 0:
+            await self._target_repo.delete(uid)
+            return f"成功删除订阅 --> {uid}"
         target = await self._target_repo.get(uid)
         if target:
             return f"成功删除订阅 --> {target.nickname}({uid})"

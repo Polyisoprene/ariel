@@ -1,5 +1,6 @@
 import re
 import time
+import asyncio
 import httpx
 import pickle
 import binascii
@@ -51,6 +52,8 @@ class BiliAuthAdapter(BiliAuthAPI):
             return None
 
     async def poll_scan(self) -> Optional[dict]:
+        if self.qrcode_key is None:
+            return None
         url = "https://passport.bilibili.com/x/passport-login/web/qrcode/poll"
         params = {"qrcode_key": self.qrcode_key}
         try:
@@ -67,6 +70,7 @@ class CookieManager:
         self._cookie_repo: CookieRepository = cookie_repo
         self._cookie: Optional[dict] = None
         self._refresh_token: Optional[str] = None
+        self._refresh_lock: asyncio.Lock = asyncio.Lock()
         self.headers = _HEADERS.copy()
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(30.0))
 
@@ -83,7 +87,9 @@ class CookieManager:
 
     async def ensure_cookie(self) -> Optional[dict]:
         if self._cookie is None:
-            await self.load_cookie()
+            async with self._refresh_lock:
+                if self._cookie is None:
+                    await self.load_cookie()
         return self._cookie
 
     async def load_cookie(self) -> None:

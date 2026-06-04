@@ -3,7 +3,7 @@ import httpx
 import urllib.parse
 from hashlib import md5
 from functools import reduce
-from typing import Optional, List
+from typing import Any, Optional, List
 from nonebot import logger
 from dynamicadaptor.DynamicConversion import formate_message
 from arielbot.domain.interfaces.api import BiliContentAPI
@@ -15,13 +15,15 @@ _mixinKeyEncTab = [
     61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11,
     36, 20, 34, 44, 52
 ]
+_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0"
+
 _sign_headers = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0",
+    "User-Agent": _USER_AGENT,
     "Referer": "https://www.bilibili.com/"
 }
 
 _BASE_HEADERS = {
-    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0",
+    "user-agent": _USER_AGENT,
     "origin": "https://t.bilibili.com",
 }
 
@@ -75,7 +77,7 @@ class BiliContentAdapter(BiliContentAPI):
         params["wts"] = curr_time
         params = dict(sorted(params.items()))
         params = {
-            k: "".join(filter(lambda chr: chr not in "!'()*", str(v)))
+            k: "".join(filter(lambda c: c not in "!'()*", str(v)))
             for k, v in params.items()
         }
         query = urllib.parse.urlencode(params)
@@ -105,12 +107,15 @@ class BiliContentAdapter(BiliContentAPI):
             if data["code"] != 0:
                 logger.warning("get dynamic from follow list data code is not 0")
                 return None
-            return [await formate_message("web", i) for i in data["data"]["items"]]
+            items = data.get("data", {}).get("items")
+            if not items:
+                return []
+            return [await formate_message(i) for i in items]
         except Exception as e:
             logger.warning(f"get dynamic from follow list error {e}")
             return None
 
-    async def get_dynamic_by_id(self, dyn_id: str) -> Optional[object]:
+    async def get_dynamic_by_id(self, dyn_id: str) -> Optional[Any]:
         if not await self._ensure_cookie():
             return None
         await self._get_wbi_keys()
@@ -132,7 +137,7 @@ class BiliContentAdapter(BiliContentAPI):
                 headers=headers, params=signed_params, cookies=self._cookie,
             )
             response.raise_for_status()
-            return await formate_message("web", response.json()["data"]["item"])
+            return await formate_message( response.json()["data"]["item"])
         except Exception as e:
             logger.error(e)
             return None

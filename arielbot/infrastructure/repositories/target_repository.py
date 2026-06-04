@@ -31,3 +31,9 @@ class SqlSubTargetRepository(SubTargetRepository):
                 "UPDATE subTarget SET nickname=? WHERE uid=?",
                 (nickname, uid),
             )
+
+    async def delete(self, uid: str) -> None:
+        async with self._db.transaction() as cursor:
+            await cursor.execute(
+                "DELETE FROM subTarget WHERE uid=?", (uid,)
+            )

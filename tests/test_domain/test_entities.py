@@ -3,14 +3,13 @@ from arielbot.domain.entities import SubTarget, SubChannel, BotStatus
 
 class TestSubTarget:
     def test_create(self):
-        t = SubTarget(uid="123", nickname="test", live_status=0)
+        t = SubTarget(uid="123", nickname="test")
         assert t.uid == "123"
         assert t.nickname == "test"
-        assert t.live_status == 0
 
     def test_equality(self):
-        a = SubTarget(uid="1", nickname="x", live_status=1)
-        b = SubTarget(uid="1", nickname="x", live_status=1)
+        a = SubTarget(uid="1", nickname="x")
+        b = SubTarget(uid="1", nickname="x")
         assert a == b
 
 

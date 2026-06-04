@@ -50,3 +50,4 @@ def create_plugins_dir():
     plugins_dir_path = path.join(getcwd(), "plugins")
     if not path.exists(plugins_dir_path):
         mkdir(plugins_dir_path)
+    
