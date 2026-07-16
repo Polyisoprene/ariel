@@ -103,7 +103,7 @@ class BiliContentAdapter(BiliContentAPI):
             if data["code"] != 0:
                 logger.warning("get dynamic from follow list data code is not 0")
                 return None
-            return [await formate_message("web", i) for i in data["data"]["items"]]
+            return [await formate_message(i) for i in data["data"]["items"]]
         except Exception as e:
             logger.warning(f"get dynamic from follow list error {e}")
             return None
@@ -130,7 +130,7 @@ class BiliContentAdapter(BiliContentAPI):
                 headers=headers, params=signed_params, cookies=self._cookie,
             )
             response.raise_for_status()
-            return await formate_message("web", response.json()["data"]["item"])
+            return await formate_message(response.json()["data"]["item"])
         except Exception as e:
             logger.error(e)
             return None
