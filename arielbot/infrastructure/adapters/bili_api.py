@@ -3,7 +3,7 @@ import httpx
 import urllib.parse
 from hashlib import md5
 from functools import reduce
-from typing import Optional, List
+from typing import Any, Optional, List
 from nonebot import logger
 from dynamicadaptor.DynamicConversion import formate_message
 from arielbot.domain.interfaces.api import BiliContentAPI
@@ -15,13 +15,15 @@ _mixinKeyEncTab = [
     61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11,
     36, 20, 34, 44, 52
 ]
+_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0"
+
 _sign_headers = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.3",
+    "User-Agent": _USER_AGENT,
     "Referer": "https://www.bilibili.com/"
 }
 
 _BASE_HEADERS = {
-    "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0",
+    "user-agent": _USER_AGENT,
     "origin": "https://t.bilibili.com",
 }
 
@@ -32,11 +34,11 @@ class BiliContentAdapter(BiliContentAPI):
     def __init__(self, cookie_manager: CookieManager):
         self._cookie_mgr = cookie_manager
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(30.0))
-        self._img_key = None
-        self._sub_key = None
-        self._wbi_cached_at = 0.0
+        self._img_key: Optional[str] = None
+        self._sub_key: Optional[str] = None
+        self._wbi_cached_at: float = 0.0
 
-    async def close(self):
+    async def close(self) -> None:
         await self._client.aclose()
 
     async def _ensure_cookie(self) -> bool:
@@ -44,10 +46,10 @@ class BiliContentAdapter(BiliContentAPI):
         return cookie is not None
 
     @property
-    def _cookie(self):
+    def _cookie(self) -> Optional[dict]:
         return self._cookie_mgr.cookie
 
-    async def _get_wbi_keys(self):
+    async def _get_wbi_keys(self) -> None:
         if self._img_key and self._sub_key and time.time() - self._wbi_cached_at < _WBI_TTL:
             return
         try:
@@ -62,18 +64,20 @@ class BiliContentAdapter(BiliContentAPI):
             self._sub_key = sub_url.rsplit("/", 1)[1].split(".")[0]
             self._wbi_cached_at = time.time()
         except Exception as e:
-            logger.error(e)
+            logger.warning(f"获取 WBI keys 失败，将在下次请求时重试: {e}")
 
-    def _get_mixin_key(self, orig: str):
+    def _get_mixin_key(self, orig: str) -> str:
         return reduce(lambda s, i: s + orig[i], _mixinKeyEncTab, "")[:32]
 
-    async def _enc_wbi(self, params: dict):
+    async def _enc_wbi(self, params: dict) -> dict:
+        if not self._img_key or not self._sub_key:
+            raise RuntimeError("WBI keys not initialized")
         mixin_key = self._get_mixin_key(self._img_key + self._sub_key)
         curr_time = round(time.time())
         params["wts"] = curr_time
         params = dict(sorted(params.items()))
         params = {
-            k: "".join(filter(lambda chr: chr not in "!'()*", str(v)))
+            k: "".join(filter(lambda c: c not in "!'()*", str(v)))
             for k, v in params.items()
         }
         query = urllib.parse.urlencode(params)
@@ -103,12 +107,15 @@ class BiliContentAdapter(BiliContentAPI):
             if data["code"] != 0:
                 logger.warning("get dynamic from follow list data code is not 0")
                 return None
-            return [await formate_message(i) for i in data["data"]["items"]]
+            items = data.get("data", {}).get("items")
+            if not items:
+                return []
+            return [await formate_message(i) for i in items]
         except Exception as e:
             logger.warning(f"get dynamic from follow list error {e}")
             return None
 
-    async def get_dynamic_by_id(self, dyn_id: str) -> Optional[object]:
+    async def get_dynamic_by_id(self, dyn_id: str) -> Optional[Any]:
         if not await self._ensure_cookie():
             return None
         await self._get_wbi_keys()
@@ -130,23 +137,7 @@ class BiliContentAdapter(BiliContentAPI):
                 headers=headers, params=signed_params, cookies=self._cookie,
             )
             response.raise_for_status()
-            return await formate_message(response.json()["data"]["item"])
-        except Exception as e:
-            logger.error(e)
-            return None
-
-    async def get_live_users(self) -> Optional[dict]:
-        if not await self._ensure_cookie():
-            return None
-        headers = {**_BASE_HEADERS, "referer": "https://t.bilibili.com/?spm_id_from=333.1007.0.0"}
-        params = {"up_list_more": 1, "web_location": 333.1365}
-        try:
-            response = await self._client.get(
-                "https://api.bilibili.com/x/polymer/web-dynamic/v1/portal",
-                headers=headers, cookies=self._cookie, params=params,
-            )
-            response.raise_for_status()
-            return response.json()["data"]["live_users"]
+            return await formate_message( response.json()["data"]["item"])
         except Exception as e:
             logger.error(e)
             return None
@@ -161,7 +152,7 @@ class BiliContentAdapter(BiliContentAPI):
             logger.error(e)
             return None
 
-    async def get_user_info(self, uid: str):
+    async def get_user_info(self, uid: str) -> Optional[dict | str]:
         if not await self._ensure_cookie():
             return "未登录"
         headers = {**_BASE_HEADERS, "Host": "api.bilibili.com", "referer": "https://t.bilibili.com/"}

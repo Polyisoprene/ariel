@@ -1,12 +1,27 @@
 import aiosqlite
 from os import path, getcwd
 from contextlib import asynccontextmanager
-from typing import AsyncIterator
+from typing import AsyncIterator, Optional
+from nonebot import logger
 
 
 class DatabaseManager:
-    def __init__(self, db_path: str = None):
-        self._db_path = db_path or path.join(getcwd(), "data.sqlite")
+    def __init__(self, db_path: Optional[str] = None):
+        self._db_path: str = db_path or path.join(getcwd(), "data.sqlite")
+        self._initialized: bool = False
+
+    async def _ensure_initialized(self, conn: aiosqlite.Connection) -> None:
+        if self._initialized:
+            return
+        cursor = await conn.cursor()
+        try:
+            await self._migrate(cursor)
+            await self._create_tables(cursor)
+            await self._create_indexes(cursor)
+            await conn.commit()
+        finally:
+            await cursor.close()
+        self._initialized = True
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[aiosqlite.Cursor]:
@@ -15,9 +30,9 @@ class DatabaseManager:
         await cursor.execute("PRAGMA journal_mode = WAL")
         await cursor.execute("PRAGMA busy_timeout = 5000")
         await cursor.execute("PRAGMA foreign_keys = ON;")
+        await self._ensure_initialized(conn)
         await cursor.execute("BEGIN")
         try:
-            await self._create_tables(cursor)
             yield cursor
             await conn.commit()
         except Exception:
@@ -27,7 +42,7 @@ class DatabaseManager:
             await cursor.close()
             await conn.close()
 
-    async def _create_tables(self, cursor):
+    async def _create_tables(self, cursor: aiosqlite.Cursor) -> None:
         await cursor.executescript("""
             CREATE TABLE IF NOT EXISTS subTarget (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -35,7 +50,7 @@ class DatabaseManager:
                 uid TEXT NOT NULL UNIQUE,
                 live_status INTEGER NOT NULL DEFAULT 1 CHECK(live_status IN (0, 1))
             );
-            CREATE TABLE IF NOT EXISTS subChennal (
+            CREATE TABLE IF NOT EXISTS subChannel (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 uid TEXT NOT NULL,
                 groupId INTEGER NOT NULL,
@@ -62,4 +77,69 @@ class DatabaseManager:
                 uname TEXT NOT NULL,
                 dyn_content BLOB NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS DynamicArchive (
+                dyn_id TEXT NOT NULL PRIMARY KEY,
+                uname TEXT NOT NULL,
+                dyn_content BLOB NOT NULL,
+                archived_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
         """)
+
+    async def _migrate(self, cursor: aiosqlite.Cursor) -> None:
+        try:
+            await cursor.execute("PRAGMA table_info(Dynamic)")
+            columns = [row[1] for row in await cursor.fetchall()]
+            if "created_at" not in columns:
+                await cursor.execute(
+                    "ALTER TABLE Dynamic ADD COLUMN created_at TIMESTAMP"
+                )
+                await cursor.execute(
+                    "UPDATE Dynamic SET created_at = datetime('now', '+8 hours')"
+                )
+                logger.info("Migration: added created_at to Dynamic table")
+        except Exception as e:
+            logger.warning(f"Dynamic migration skipped: {e}")
+
+        try:
+            await cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='subChennal'"
+            )
+            if await cursor.fetchone():
+                await cursor.execute("ALTER TABLE subChennal RENAME TO subChannel")
+                logger.info("Migration: renamed subChennal → subChannel")
+        except Exception as e:
+            logger.warning(f"subChennal rename skipped: {e}")
+
+        try:
+            await cursor.execute(
+                "SELECT 1 FROM subChannel "
+                "GROUP BY uid, groupId, bot HAVING COUNT(*) > 1 LIMIT 1"
+            )
+            has_dupes = await cursor.fetchone()
+            if has_dupes:
+                await cursor.execute("""
+                    DELETE FROM subChannel WHERE id NOT IN (
+                        SELECT MAX(id) FROM subChannel GROUP BY uid, groupId, bot
+                    )
+                """)
+                logger.info(
+                    f"Migration: removed {cursor.rowcount} duplicate subChannel rows"
+                )
+        except Exception as e:
+            logger.warning(f"subChannel dedup skipped: {e}")
+
+    async def _create_indexes(self, cursor: aiosqlite.Cursor) -> None:
+        await cursor.executescript("""
+            CREATE INDEX IF NOT EXISTS idx_subchannel_uid ON subChannel(uid);
+            CREATE INDEX IF NOT EXISTS idx_subchannel_group_bot
+                ON subChannel(groupId, bot);
+            CREATE INDEX IF NOT EXISTS idx_botstatus_group_bot
+                ON botStatus(groupId, bot);
+        """)
+        try:
+            await cursor.executescript("""
+                CREATE UNIQUE INDEX IF NOT EXISTS uidx_subchannel_uid_group_bot
+                    ON subChannel(uid, groupId, bot);
+            """)
+        except Exception as e:
+            logger.warning(f"subChannel unique index skipped: {e}")

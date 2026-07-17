@@ -32,15 +32,18 @@ class SimpleEventBus(EventBus):
             except asyncio.CancelledError:
                 pass
 
-    async def _dispatch_loop(self):
+    async def _dispatch_loop(self) -> None:
         while True:
             event = await self._queue.get()
-            for event_type, handlers in self._handlers.items():
-                if isinstance(event, event_type):
-                    for handler in handlers:
-                        try:
-                            await handler(event)
-                        except Exception as e:
-                            logger.error(
-                                f"Event handler error for {type(event).__name__}: {e}"
-                            )
+            try:
+                for event_type, handlers in self._handlers.items():
+                    if isinstance(event, event_type):
+                        for handler in handlers:
+                            try:
+                                await handler(event)
+                            except Exception as e:
+                                logger.error(
+                                    f"Event handler error for {type(event).__name__}: {e}"
+                                )
+            finally:
+                self._queue.task_done()
