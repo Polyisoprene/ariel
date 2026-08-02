@@ -3,7 +3,7 @@
 基于 [NoneBot2](https://github.com/nonebot/nonebot2) + Clean Architecture 的 B站 动态/直播 推送 QQ 机器人。
 
 ![Python](https://img.shields.io/badge/python-^3.10-blue)
-![Tests](https://img.shields.io/badge/tests-87/87-brightgreen)
+![Tests](https://img.shields.io/badge/tests-94/94-brightgreen)
 ![Score](https://img.shields.io/badge/code%20quality-92/100-success)
 
 > **学习 Python？** 这个项目是很好的学习材料。阅读 [项目学习笔记](docs/学习笔记.md) 了解 Clean Architecture、异步编程、设计模式等核心概念。
@@ -109,13 +109,13 @@ arielbot/
 ```bash
 git clone https://github.com/Polyisoprene/ariel.git
 cd ariel
-poetry install
+pdm install
 ```
 
 ## 运行
 
 ```bash
-poetry run ariel run
+pdm run ariel run
 ```
 
 首次运行会自动在项目根目录创建 `.env.prod` 配置文件和 `plugins/` 目录。
@@ -141,7 +141,7 @@ poetry run ariel run
 ## 测试
 
 ```bash
-poetry run pytest tests/ -v
+pdm run pytest tests/ -v
 ```
 
 87 个测试覆盖 domain / application / infrastructure / presentation 四层。

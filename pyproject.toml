@@ -1,42 +1,49 @@
-[tool.poetry]
+[tool.pdm]
+distribution = true
+
+[[tool.pdm.source]]
+name = "aliyun"
+url = "https://mirrors.aliyun.com/pypi/simple"
+verify_ssl = true
+[build-system]
+requires = ["pdm-backend"]
+build-backend = "pdm.backend"
+
+[project]
 name = "arielBot"
-version = "0.7.6"
-description = ""
-authors = ["Polyisoprene <lzxder@outlook.com>"]
-license = "MIT"
+version = "0.7.8"
+description = "基于 NoneBot2 + Clean Architecture 的 B站 动态/直播 推送 QQ 机器人"
+authors = [
+    {name = "Polyisoprene",email = "lzxder@outlook.com"},
+]
+dependencies = [
+    "nonebot2<3.0.0,>=2.3.1",
+    "click<9.0.0,>=8.1.7",
+    "nonebot-adapter-onebot<3.0.0,>=2.4.3",
+    "fastapi<1.0.0,>=0.111.0",
+    "aiosqlite<1.0.0,>=0.21.0",
+    "pycryptodome<4.0.0,>=3.21.0",
+    "qrcode<9.0,>=8.0",
+    "pypng<1.0.0,>=0.20220715.0",
+    "dynrender-skia<1.0.0,>=0.3.0",
+    "nonebot-plugin-apscheduler<1.0.0,>=0.5.0",
+    "python-dotenv<2.0,>=1.0",
+    "dynamicadaptor<1.0.0,>=0.6.0",
+    "aiofiles<26.0.0,>=25.1.0",
+]
+requires-python = "<4.0,>=3.10"
 readme = "README.md"
+license = {text = "MIT"}
 
-[tool.poetry.dependencies]
-python = "^3.10"
-nonebot2 = "^2.3.1"
-click = "^8.1.7"
-nonebot-adapter-onebot = "^2.4.3"
-fastapi = "^0.111.0"
-aiosqlite = "^0.21.0"
-pycryptodome = "^3.21.0"
-qrcode = "^8.0"
-pypng = "^0.20220715.0"
-dynrender-skia = "^0.3.0"
-nonebot-plugin-apscheduler = "^0.5.0"
-python-dotenv = "^1.0"
-dynamicadaptor = "^0.6.0"
-aiofiles = "^25.1.0"
 
-[tool.poetry.group.dev.dependencies]
-nb-cli = "^1.7.2"
-nonebot2 = ">=2.4.4"
-nonebot-adapter-onebot = "^2.4.6"
-pytest = "^8.0"
-pytest-asyncio = "^0.23"
-pydantic-core = "^2.47.0"
-
-[tool.poetry.scripts]
+[project.scripts]
 ariel = "arielbot.__init__:main"
 
-[build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
-
-[[tool.poetry.source]]
-name = "tsinghua"
-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
+[dependency-groups]
+dev = [
+    "nb-cli<2.0.0,>=1.7.2",
+    "nonebot2>=2.4.4",
+    "nonebot-adapter-onebot<3.0.0,>=2.4.6",
+    "pytest<9.0,>=8.0",
+    "pytest-asyncio<1.0,>=0.23",
+]
