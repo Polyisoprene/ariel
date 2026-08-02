@@ -11,7 +11,7 @@ from arielbot.presentation.middleware import register_lifecycle_hooks
 driver = get_driver()
 
 container = Container()
-register_lifecycle_hooks(driver, container.event_bus)
+register_lifecycle_hooks(driver, container.bot_status_service)
 CommandRegistry.register_all(container)
 register_scheduled_jobs(scheduler, container.dyn_check_job, container.live_check_job, container.dyn_cache_repo)
 

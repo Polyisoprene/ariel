@@ -13,7 +13,10 @@ class SqlCookieRepository(CookieRepository):
             return await cursor.fetchone()
 
     async def save(self, cookie_blob: bytes, refresh_token: str) -> None:
+        # 单事务内"清空旧 cookie + 写入新 cookie",避免登录时先 clear 再 save
+        # 两步跨事务导致 save 失败后旧 cookie 已丢、直接登出
         async with self._db.transaction() as cursor:
+            await cursor.execute("DELETE FROM Cookie")
             await cursor.execute(
                 "INSERT INTO Cookie (cookie, refresh_token) VALUES (?, ?)",
                 (cookie_blob, refresh_token),

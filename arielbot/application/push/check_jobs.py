@@ -56,6 +56,7 @@ class DynCheckJob:
             )
             return
         rendered = await self._dyn_renderer.render(dynamic)
+        # 先写缓存再发布:若先发布,发布后崩溃或写库失败会导致下轮重复推送
         await self._dyn_cache_repo.save(
             dynamic.message_id, dynamic.header.name, pickle.dumps(dynamic)
         )
@@ -83,27 +84,38 @@ class LiveCheckJob:
     async def run(self) -> None:
         uid_list = await self._channel_repo.find_all_subscribed_uids()
         if not uid_list:
+            self._live_cache.clear()
             return
         check_result = await self._api.get_room_info_by_uids(uid_list)
         if check_result is None:
             return
         for k, v in check_result.items():
-            current = 1 if v["live_status"] == 1 else 0
-            prev = self._live_cache.get(k, current)
-            self._live_cache[k] = current
-            if prev == current:
-                continue
-            if prev == 1:
-                continue
-            targets = await self._channel_repo.find_push_targets_for_live(str(v["uid"]))
-            if not targets:
-                continue
-            await self._event_bus.publish(LiveStatusChanged(
-                uid=str(v["uid"]),
-                uname=v["uname"],
-                room_id=v["room_id"],
-                title=v["title"],
-                cover_url=v["cover_from_user"],
-                is_live=(current == 1),
-                targets=targets,
-            ))
+            try:
+                await self._process_live_status(k, v)
+            except Exception as e:
+                logger.error(f"处理直播状态 uid={k} 失败: {e}")
+        # 清理已退订 uid 的缓存,避免内存残留
+        current_uids = set(uid_list)
+        for k in [k for k in self._live_cache if k not in current_uids]:
+            del self._live_cache[k]
+
+    async def _process_live_status(self, uid_key: str, info: dict) -> None:
+        current = 1 if info["live_status"] == 1 else 0
+        prev = self._live_cache.get(uid_key, current)
+        self._live_cache[uid_key] = current
+        if prev == current:
+            return
+        if prev == 1:
+            return
+        targets = await self._channel_repo.find_push_targets_for_live(str(info["uid"]))
+        if not targets:
+            return
+        await self._event_bus.publish(LiveStatusChanged(
+            uid=str(info["uid"]),
+            uname=info["uname"],
+            room_id=info["room_id"],
+            title=info["title"],
+            cover_url=info["cover_from_user"],
+            is_live=(current == 1),
+            targets=targets,
+        ))

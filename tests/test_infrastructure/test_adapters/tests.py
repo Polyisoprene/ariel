@@ -1,12 +1,15 @@
+import base64
+import pickle
+import struct
+from unittest.mock import AsyncMock, patch
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 from arielbot.infrastructure.adapters.bili_cookie_utils import (
-    parse_login_cookie, serialize_cookie, deserialize_cookie,
+    parse_login_cookie, serialize_cookie,
 )
 from arielbot.infrastructure.adapters.bot_client import BotClient
 
 
-class TestBiliWbi:
+class TestBiliCookie:
     def test_parse_login_cookie(self):
         result = {
             "url": "http://x?DedeUserID=1&SESSDATA=sess&bili_jct=jct&gourl=http://g",
@@ -20,10 +23,24 @@ class TestBiliWbi:
     def test_parse_login_cookie_no_url(self):
         assert parse_login_cookie({"url": ""}) is None
 
+    def test_parse_login_cookie_extracts_sessdata_expiry(self):
+        # SESSDATA base64 解码后末 4 字节为小端时间戳
+        payload = b"prefix" + struct.pack("<I", 1750000000)
+        sessdata = base64.b64encode(payload).decode()
+        result = {"url": f"http://x?SESSDATA={sessdata}"}
+        cookies = parse_login_cookie(result)
+        assert cookies["Expires"] == "1750000000"
+
+    def test_parse_login_cookie_invalid_sessdata(self):
+        result = {"url": "http://x?SESSDATA=!!invalid!!"}
+        cookies = parse_login_cookie(result)
+        assert cookies is not None
+        assert "Expires" not in cookies
+
     def test_serialize_roundtrip(self):
         data = {"a": "b", "c": 1}
         blob = serialize_cookie(data)
-        restored = deserialize_cookie(blob)
+        restored = pickle.loads(blob)
         assert restored == data
 
 
@@ -32,6 +49,14 @@ class TestBotClient:
     @patch("arielbot.infrastructure.adapters.bot_client.get_bot")
     async def test_send_group_msg_bot_not_found(self, mock_get_bot):
         mock_get_bot.side_effect = KeyError("not found")
+        client = BotClient()
+        await client.send_group_msg(100, 999)
+
+    @pytest.mark.asyncio
+    @patch("arielbot.infrastructure.adapters.bot_client.get_bot")
+    async def test_send_group_msg_bot_not_found_valueerror(self, mock_get_bot):
+        # nonebot2 各版本 get_bot 抛 KeyError 或 ValueError,都应静默跳过
+        mock_get_bot.side_effect = ValueError("not found")
         client = BotClient()
         await client.send_group_msg(100, 999)
 

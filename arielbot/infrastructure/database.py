@@ -1,13 +1,13 @@
 import aiosqlite
-from os import path, getcwd
 from contextlib import asynccontextmanager
 from typing import AsyncIterator, Optional
 from nonebot import logger
+from arielbot.paths import data_path
 
 
 class DatabaseManager:
     def __init__(self, db_path: Optional[str] = None):
-        self._db_path: str = db_path or path.join(getcwd(), "data.sqlite")
+        self._db_path: str = db_path or data_path("data.sqlite")
         self._initialized: bool = False
 
     async def _ensure_initialized(self, conn: aiosqlite.Connection) -> None:

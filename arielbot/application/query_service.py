@@ -5,8 +5,12 @@ from typing import List, Optional
 from arielbot.domain.interfaces.api import BiliContentAPI
 from arielbot.domain.interfaces.repository import DynCacheRepository, SubChannelRepository
 from arielbot.domain.interfaces.renderer import DynRenderer, SubListRenderer, HelpRenderer
+from arielbot.paths import data_path
 
-_HELP_CACHE_PATH = os.path.join(os.getcwd(), "data", "help.png")
+
+def _help_cache_path() -> str:
+    # 函数内解析(而非模块级常量),避免 import 时冻结工作目录
+    return data_path(os.path.join("data", "help.png"))
 
 
 class QueryService:
@@ -57,24 +61,25 @@ class QueryService:
 
     async def get_help_image(self) -> bytes:
         loop = asyncio.get_running_loop()
-        exists = await loop.run_in_executor(None, os.path.exists, _HELP_CACHE_PATH)
+        path = _help_cache_path()
+        exists = await loop.run_in_executor(None, os.path.exists, path)
         if exists:
-            return await loop.run_in_executor(None, _read_help_cache)
-        await loop.run_in_executor(None, _ensure_help_dir)
+            return await loop.run_in_executor(None, _read_help_cache, path)
+        await loop.run_in_executor(None, _ensure_help_dir, path)
         img_bytes = await self._help_renderer.render()
-        await loop.run_in_executor(None, _write_help_cache, img_bytes)
+        await loop.run_in_executor(None, _write_help_cache, path, img_bytes)
         return img_bytes
 
 
-def _ensure_help_dir() -> None:
-    os.makedirs(os.path.dirname(_HELP_CACHE_PATH), exist_ok=True)
+def _ensure_help_dir(path: str) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
 
 
-def _read_help_cache() -> bytes:
-    with open(_HELP_CACHE_PATH, "rb") as f:
+def _read_help_cache(path: str) -> bytes:
+    with open(path, "rb") as f:
         return f.read()
 
 
-def _write_help_cache(data: bytes) -> None:
-    with open(_HELP_CACHE_PATH, "wb") as f:
+def _write_help_cache(path: str, data: bytes) -> None:
+    with open(path, "wb") as f:
         f.write(data)

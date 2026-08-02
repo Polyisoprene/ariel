@@ -13,6 +13,13 @@ class SqlDynCacheRepository(DynCacheRepository):
                 "SELECT 1 FROM Dynamic WHERE dyn_id=?",
                 (dyn_id,),
             )
+            if await cursor.fetchone():
+                return True
+            # 归档到 DynamicArchive 的动态同样视为已处理,避免重新推送
+            await cursor.execute(
+                "SELECT 1 FROM DynamicArchive WHERE dyn_id=?",
+                (dyn_id,),
+            )
             return (await cursor.fetchone()) is not None
 
     async def save(self, dyn_id: str, uname: str, content: bytes) -> None:

@@ -18,14 +18,10 @@ from arielbot.application.push.check_jobs import DynCheckJob, LiveCheckJob
 from arielbot.application.push.handlers import (
     DynPushHandler,
     LivePushHandler,
-    BotLifecycleHandler,
 )
 from arielbot.domain.events import (
     DynamicDetected,
     LiveStatusChanged,
-    BotConnected,
-    BotDisconnected,
-    BotShutdown,
 )
 
 
@@ -77,16 +73,12 @@ class Container:
 
     def _register_event_handlers(self) -> None:
         bus = self.event_bus
-        lifecycle = BotLifecycleHandler(self.bot_status_service)
-
+        # 生命周期状态由 middleware 直接调用 bot_status_service,不走总线
         bus.subscribe(DynamicDetected, DynPushHandler(self.bot_client).handle)
         bus.subscribe(LiveStatusChanged, LivePushHandler(self.bot_client).handle)
-        
-        bus.subscribe(BotConnected, lifecycle.on_connect)
-        bus.subscribe(BotDisconnected, lifecycle.on_disconnect)
-        bus.subscribe(BotShutdown, lifecycle.on_shutdown)
 
     async def close(self) -> None:
         await self.bili_auth.close()
         await self.cookie_manager.close()
         await self.bili_content.close()
+        await self.bot_client.close()

@@ -113,22 +113,36 @@ class CookieManager:
             return
         await self._refresh_cookie()
 
-    async def _refresh_cookie(self) -> None:
+    async def force_refresh(self) -> bool:
+        """运行期强制刷新 cookie(API 返回未登录时调用),加锁防并发。"""
+        async with self._refresh_lock:
+            if self._cookie is None:
+                await self.load_cookie()
+                if self._cookie is None:
+                    logger.error("cookie 刷新失败: 未登录")
+                    return False
+            return await self._refresh_cookie()
+
+    async def _refresh_cookie(self) -> bool:
         correspond_path = await self._get_correspond_path()
         if correspond_path is None:
-            return
+            logger.error("cookie 刷新失败: 获取 correspond_path 失败")
+            return False
         refresh_csrf = await self._get_refresh_csrf(correspond_path)
         if refresh_csrf is None:
-            return
+            logger.error("cookie 刷新失败: 获取 refresh_csrf 失败")
+            return False
         new_data = await self._get_new_cookie(refresh_csrf)
         if new_data is None:
-            return
+            logger.error("cookie 刷新失败: 获取新 cookie 失败")
+            return False
         self._cookie = new_data[0]
         new_token = new_data[1]
         await self._cookie_repo.update(
             pickle.dumps(self._cookie), new_token, self._refresh_token
         )
         self._refresh_token = new_token
+        return True
 
     async def _get_correspond_path(self) -> Optional[str]:
         params = {"csrf": self._cookie.get("bili_jct", "")}

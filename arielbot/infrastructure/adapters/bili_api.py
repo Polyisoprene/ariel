@@ -88,6 +88,27 @@ class BiliContentAdapter(BiliContentAPI):
     async def get_follow_dynamics(self) -> Optional[list]:
         if not await self._ensure_cookie():
             return None
+        data = await self._fetch_follow_dynamics()
+        if not isinstance(data, dict) or "code" not in data:
+            logger.warning("get dynamic from follow list unexpected response")
+            return None
+        if data["code"] == -101:
+            # 登录过期:强制刷新 cookie 后重试一次
+            logger.warning("登录状态已过期，尝试刷新 cookie")
+            if not await self._cookie_mgr.force_refresh():
+                return None
+            data = await self._fetch_follow_dynamics()
+            if data is None:
+                return None
+        if data["code"] != 0:
+            logger.warning("get dynamic from follow list data code is not 0")
+            return None
+        items = data.get("data", {}).get("items")
+        if not items:
+            return []
+        return [await formate_message(i) for i in items]
+
+    async def _fetch_follow_dynamics(self) -> Optional[dict]:
         headers = {**_BASE_HEADERS, "referer": "https://t.bilibili.com/?spm_id_from=333.1007.0.0"}
         params = {
             "timezone_offset": "-480",
@@ -103,14 +124,7 @@ class BiliContentAdapter(BiliContentAPI):
                 headers=headers, cookies=self._cookie, params=params,
             )
             response.raise_for_status()
-            data = response.json()
-            if data["code"] != 0:
-                logger.warning("get dynamic from follow list data code is not 0")
-                return None
-            items = data.get("data", {}).get("items")
-            if not items:
-                return []
-            return [await formate_message(i) for i in items]
+            return response.json()
         except Exception as e:
             logger.warning(f"get dynamic from follow list error {e}")
             return None
@@ -122,6 +136,28 @@ class BiliContentAdapter(BiliContentAPI):
         if self._img_key is None or self._sub_key is None:
             logger.warning("get img_key or sub_key error")
             return None
+        data = await self._fetch_dynamic_detail(dyn_id)
+        if not isinstance(data, dict) or "code" not in data:
+            logger.warning("get dynamic detail unexpected response")
+            return None
+        if data["code"] == -101:
+            # 登录过期:强制刷新 cookie 后重试一次
+            logger.warning("登录状态已过期，尝试刷新 cookie")
+            if not await self._cookie_mgr.force_refresh():
+                return None
+            data = await self._fetch_dynamic_detail(dyn_id)
+            if data is None:
+                return None
+        if data["code"] != 0:
+            logger.warning(f"get dynamic detail code is not 0: {data['code']}")
+            return None
+        try:
+            return await formate_message(data["data"]["item"])
+        except Exception as e:
+            logger.error(e)
+            return None
+
+    async def _fetch_dynamic_detail(self, dyn_id: str) -> Optional[dict]:
         headers = {**_BASE_HEADERS, "referer": f"https://t.bilibili.com/{dyn_id}?spm_id_from=333.1365.list.card_time.click"}
         params = {
             "timezone_offset": "-480",
@@ -137,20 +173,25 @@ class BiliContentAdapter(BiliContentAPI):
                 headers=headers, params=signed_params, cookies=self._cookie,
             )
             response.raise_for_status()
-            return await formate_message( response.json()["data"]["item"])
+            return response.json()
         except Exception as e:
             logger.error(e)
             return None
 
     async def get_room_info_by_uids(self, uids: List[str]) -> Optional[dict]:
         url = "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids"
-        try:
-            response = await self._client.post(url, headers=_BASE_HEADERS, json={"uids": uids})
-            response.raise_for_status()
-            return response.json()["data"]
-        except Exception as e:
-            logger.error(e)
-            return None
+        # 该接口单次请求的 uid 数量有限制,分块请求后合并,单块失败不影响其余块
+        result: dict = {}
+        for i in range(0, len(uids), 20):
+            chunk = uids[i:i + 20]
+            try:
+                response = await self._client.post(url, headers=_BASE_HEADERS, json={"uids": chunk})
+                response.raise_for_status()
+                chunk_result = response.json().get("data") or {}
+                result.update(chunk_result)
+            except Exception as e:
+                logger.error(f"get room info chunk error: {e}")
+        return result if result else None
 
     async def get_user_info(self, uid: str) -> Optional[dict | str]:
         if not await self._ensure_cookie():
