@@ -75,7 +75,8 @@ class DatabaseManager:
             CREATE TABLE IF NOT EXISTS Dynamic (
                 dyn_id TEXT NOT NULL PRIMARY KEY,
                 uname TEXT NOT NULL,
-                dyn_content BLOB NOT NULL
+                dyn_content BLOB NOT NULL,
+                created_at TIMESTAMP
             );
             CREATE TABLE IF NOT EXISTS DynamicArchive (
                 dyn_id TEXT NOT NULL PRIMARY KEY,

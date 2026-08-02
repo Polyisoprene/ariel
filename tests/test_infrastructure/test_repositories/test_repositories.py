@@ -4,8 +4,10 @@ from arielbot.infrastructure.database import DatabaseManager
 
 class TestDatabaseManager:
     @pytest.fixture
-    def db(self):
-        return DatabaseManager(":memory:")
+    def db(self, tmp_path):
+        # transaction() 每次打开新连接, :memory: 下每个连接是独立空库,
+        # 必须使用持久化的临时文件数据库
+        return DatabaseManager(str(tmp_path / "test.sqlite"))
 
     @pytest.mark.asyncio
     async def test_transaction_creates_tables(self, db):
@@ -42,19 +44,22 @@ class TestDatabaseManager:
             async with db.transaction() as cursor:
                 await cursor.execute(
                     "INSERT INTO subTarget (uid, nickname) VALUES (?, ?)",
-                    ("1", "dup"),
+                    ("2", "dup"),
                 )
                 raise RuntimeError("force rollback")
         async with db.transaction() as cursor:
             await cursor.execute("SELECT nickname FROM subTarget WHERE uid='1'")
             row = await cursor.fetchone()
             assert row[0] == "test"
+            # 第二个事务的插入应随回滚丢弃
+            await cursor.execute("SELECT 1 FROM subTarget WHERE uid='2'")
+            assert await cursor.fetchone() is None
 
 
 class TestSubRepositories:
     @pytest.fixture
-    async def db(self):
-        manager = DatabaseManager(":memory:")
+    async def db(self, tmp_path):
+        manager = DatabaseManager(str(tmp_path / "test.sqlite"))
         async with manager.transaction():
             yield manager
 
@@ -73,7 +78,10 @@ class TestSubRepositories:
 
     @pytest.mark.asyncio
     async def test_sub_channel_repository_save_get_update_delete(self, db):
+        from arielbot.infrastructure.repositories.target_repository import SqlSubTargetRepository
         from arielbot.infrastructure.repositories.sub_repository import SqlSubChannelRepository
+        # subChannel 外键引用 subTarget,必须先建 target 行
+        await SqlSubTargetRepository(db).save("1", "name")
         repo = SqlSubChannelRepository(db)
         await repo.save("1", 100, 200)
         ch = await repo.get("1", 100, 200)

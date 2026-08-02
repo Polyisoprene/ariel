@@ -2,11 +2,10 @@
 
 基于 [NoneBot2](https://github.com/nonebot/nonebot2) + Clean Architecture 的 B站 动态/直播 推送 QQ 机器人。
 
-![Python](https://img.shields.io/badge/python-^3.10-blue)
-![Tests](https://img.shields.io/badge/tests-94/94-brightgreen)
-![Score](https://img.shields.io/badge/code%20quality-92/100-success)
+![Python](https://img.shields.io/badge/python-3.10%7C3.11%7C3.12%7C3.13-blue)
+![Tests](https://img.shields.io/badge/tests-111/111-brightgreen)
 
-> **学习 Python？** 这个项目是很好的学习材料。阅读 [项目学习笔记](docs/学习笔记.md) 了解 Clean Architecture、异步编程、设计模式等核心概念。
+> 注意:由于 skia-python 未提供 Python 3.14 的预编译 wheel,本项目暂不支持 3.14。
 
 ## 功能
 
@@ -24,6 +23,7 @@
 arielbot/
 ├── __init__.py                   # CLI 入口 (click)
 ├── bot.py                        # NoneBot 初始化
+├── paths.py                      # 数据目录解析 (ARIEL_DATA_DIR / CWD)
 ├── domain/                       # 领域层
 │   ├── entities.py               # SubTarget, SubChannel, BotStatus
 │   ├── events.py                 # DynamicDetected, LiveStatusChanged, ...
@@ -40,7 +40,7 @@ arielbot/
 │   ├── subscription_service.py   # 订阅管理
 │   └── push/
 │       ├── check_jobs.py         # DynCheckJob (8s), LiveCheckJob (10s)
-│       └── handlers.py           # DynPushHandler, LivePushHandler, ...
+│       └── handlers.py           # DynPushHandler, LivePushHandler
 ├── infrastructure/               # 基础设施层
 │   ├── container.py              # DI 容器 (所有依赖注入)
 │   ├── database.py               # SQLite + WAL 模式 + 索引 + 迁移
@@ -60,7 +60,7 @@ arielbot/
 ├── presentation/                 # 表现层
 │   ├── message_utils.py          # MessageSegment 封装
 │   ├── commands/                 # 命令注册 + 处理器工厂
-│   │   ├── registry.py           # 12 个命令注册器
+│   │   ├── registry.py           # 13 个命令注册器
 │   │   ├── auth_commands.py
 │   │   ├── sub_commands.py
 │   │   └── query_commands.py
@@ -95,13 +95,14 @@ arielbot/
 ```
 ┌────────────────────────────────────────────────────┐
 │              EventBus (asyncio.Queue)               │
+│         (并发分发, 信号量上限 10)                     │
 │                                                     │
 │  DynCheckJob ──→ DynamicDetected    ──→ DynPush     │
 │  LiveCheckJob ─→ LiveStatusChanged  ──→ LivePush    │
-│  driver.on_connect ─→ BotConnected  ──→ Lifecycle   │
-│  driver.on_disconnect → BotDisconnected             │
-│  driver.on_shutdown   → BotShutdown                 │
 └────────────────────────────────────────────────────┘
+
+生命周期事件(Bot 连接/断开/关闭)由 middleware 直接调用
+BotStatusService,不经过事件总线(避免队列满时状态丢失)。
 ```
 
 ## 安装
@@ -118,7 +119,9 @@ pdm install
 pdm run ariel run
 ```
 
-首次运行会自动在项目根目录创建 `.env.prod` 配置文件和 `plugins/` 目录。
+首次运行会自动创建 `.env.prod` 配置文件和 `plugins/` 目录。
+
+数据目录(数据库、plugins、帮助图片缓存)默认取当前工作目录,可通过环境变量 `ARIEL_DATA_DIR` 指定:
 
 ## 命令列表
 
@@ -144,26 +147,15 @@ pdm run ariel run
 pdm run pytest tests/ -v
 ```
 
-87 个测试覆盖 domain / application / infrastructure / presentation 四层。
+111 个测试覆盖 domain / application / infrastructure / presentation 四层。
 
 ```
 tests/
-├── test_domain/          # 7 tests
-├── test_application/     # 42 tests
-├── test_infrastructure/  # 25 tests
+├── test_domain/          # 10 tests
+├── test_application/     # 69 tests
+├── test_infrastructure/  # 30 tests
 └── test_presentation/    # 2 tests
 ```
-
-## 代码质量
-
-| 维度 | 评分 |
-|------|------|
-| 架构 | 29/30 |
-| 健壮性 | 26/30 |
-| 可扩展性 | 12/15 |
-| 设计原则 | 17/18 |
-| 性能 | 8/7 |
-| **总计** | **92/100** |
 
 ## 技术栈
 
@@ -177,7 +169,7 @@ tests/
 | HTTP | httpx.AsyncClient |
 | 加密 | pycryptodome (RSA-OAEP) |
 | QR | qrcode + PyPNG |
-| 包管理 | Poetry |
+| 包管理 | PDM |
 | 测试 | pytest + pytest-asyncio |
 
 ## License

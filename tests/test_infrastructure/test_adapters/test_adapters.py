@@ -31,8 +31,9 @@ class TestBiliCookie:
         cookies = parse_login_cookie(result)
         assert cookies["Expires"] == "1750000000"
 
-    def test_parse_login_cookie_invalid_sessdata(self):
-        result = {"url": "http://x?SESSDATA=!!invalid!!"}
+    def test_parse_login_cookie_short_sessdata(self):
+        # 合法 base64 但解码后不足 4 字节,无法解析过期时间
+        result = {"url": "http://x?SESSDATA=YQ=="}
         cookies = parse_login_cookie(result)
         assert cookies is not None
         assert "Expires" not in cookies
