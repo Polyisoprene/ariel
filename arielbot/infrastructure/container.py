@@ -90,3 +90,5 @@ class Container:
         await self.bili_auth.close()
         await self.cookie_manager.close()
         await self.bili_content.close()
+        # 连接现在由 DatabaseManager 复用，退出时必须显式关闭
+        await self._db.close()

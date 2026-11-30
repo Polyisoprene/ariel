@@ -122,3 +122,11 @@ class DynCacheRepository(ABC):
     @abstractmethod
     async def archive_old_dynamics(self, days: int = 7) -> None:
         ...
+
+    @abstractmethod
+    async def prune_archive(self, days: int) -> int:
+        ...
+
+    @abstractmethod
+    async def stats(self) -> Tuple[int, int]:
+        ...
