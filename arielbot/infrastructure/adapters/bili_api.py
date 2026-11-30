@@ -34,6 +34,9 @@ _WBI_TTL = 3600
 #: 不应据此丢弃已登录的 cookie。
 _CODE_NOT_LOGGED_IN = -101
 
+#: 直播状态接口单次请求的 uid 上限，超出则分块
+_LIVE_CHUNK_SIZE = 20
+
 
 class _ThrottledLog:
     """同一 key 的告警在 interval 秒内只输出一次。
@@ -218,54 +221,76 @@ class BiliContentAdapter(BiliContentAPI):
     async def get_room_info_by_uids(self, uids: List[str]) -> Optional[dict]:
         endpoint = "room/v1/Room/get_status_info_by_uids"
         url = "https://api.live.bilibili.com/room/v1/Room/get_status_info_by_uids"
+        if not uids:
+            return {}
 
-        # B 站对该接口有偶发的空返回（code=0 但 data=[]），重试一次通常即可恢复。
-        # 这类空返回若直接当成"全部无效"会漏掉整轮开播检测。
-        last_payload: dict = {}
-        for attempt in range(2):
-            try:
-                response = await self._client.post(
-                    url, headers=_BASE_HEADERS, json={"uids": uids}
-                )
-                response.raise_for_status()
-                payload = response.json()
-            except Exception as e:
-                _throttle.warning(f"exc:{endpoint}", f"{endpoint} 请求异常: {e!r}")
-                return None
+        # 该接口单次能查的 uid 数量有限，且一次传太多更容易触发偶发空返回。
+        # 分块请求后合并，单块失败不影响其余块；只要有一块成功就返回部分结果。
+        chunks = [uids[i:i + _LIVE_CHUNK_SIZE] for i in range(0, len(uids), _LIVE_CHUNK_SIZE)]
+        merged: dict = {}
+        ok_chunks = 0
+        # 每轮最多为重试付出一次 1 秒，避免持续性空返回把定时任务拖慢
+        retry_budget = 1
 
-            if payload.get("code") != 0:
-                _throttle.warning(f"err:{endpoint}", f"{endpoint} 请求失败 {_fmt_code(payload)}")
-                return None
-
-            data = payload.get("data")
-            if isinstance(data, dict):
-                # 部分 uid 被静默丢弃时（实测传 2 个只回 1 个，code 仍为 0），
-                # 不告警会导致该 UP 的开播永远检测不到。
-                missing = [u for u in uids if u not in data]
-                if missing:
-                    _throttle.warning(
-                        f"missing:{endpoint}",
-                        f"{endpoint} 未返回 {len(missing)}/{len(uids)} 个 uid 的状态: {missing}",
-                    )
-                return data
-
-            last_payload = payload
-            if attempt == 0 and uids:
+        for chunk in chunks:
+            chunk_data, need_retry = await self._fetch_room_chunk(url, endpoint, chunk)
+            if need_retry and retry_budget > 0:
+                retry_budget -= 1
                 _throttle.warning(
                     f"retry:{endpoint}",
-                    f"{endpoint} 返回非字典 data={data!r}，1 秒后重试一次",
+                    f"{endpoint} 返回空 data，1 秒后重试该分块 (uids={chunk})",
                 )
                 await asyncio.sleep(1.0)
+                chunk_data, _ = await self._fetch_room_chunk(url, endpoint, chunk)
+            if chunk_data is None:
                 continue
-            break
+            ok_chunks += 1
+            merged.update(chunk_data)
 
-        # 全部 uid 均无效（up 已注销 / uid 写错）时 B 站返回的是空 list 而非 dict，
-        # 直接透传会让调用方 .items() 抛 AttributeError。
-        _throttle.warning(
-            f"nondict:{endpoint}",
-            f"{endpoint} 重试后仍返回非字典 {_fmt_code(last_payload)}，本轮跳过",
-        )
-        return {}
+        if ok_chunks == 0:
+            _throttle.warning(f"allfail:{endpoint}", f"{endpoint} 所有分块均失败，跳过本轮")
+            return None
+
+        # 部分 uid 被静默丢弃时（实测传 2 个只回 1 个，code 仍为 0），
+        # 不告警会导致该 UP 的开播永远检测不到。
+        missing = [u for u in uids if u not in merged]
+        if missing:
+            _throttle.warning(
+                f"missing:{endpoint}",
+                f"{endpoint} 未返回 {len(missing)}/{len(uids)} 个 uid 的状态: {missing}",
+            )
+        return merged
+
+    async def _fetch_room_chunk(
+        self, url: str, endpoint: str, chunk: List[str]
+    ) -> tuple:
+        """请求一个分块，返回 (数据字典或 None, 是否需要重试)。
+
+        需要重试的特征是 code=0 但 data 为**空 list** —— 这是 B 站该接口的
+        偶发空返回，重试一次通常即可恢复。全部 uid 都无效时同样是空 list，
+        那种情况重试也拿不到东西，所以每轮只给一次重试预算。
+        """
+        try:
+            response = await self._client.post(
+                url, headers=_BASE_HEADERS, json={"uids": chunk}
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except Exception as e:
+            _throttle.warning(f"exc:{endpoint}", f"{endpoint} 请求异常: {e!r}")
+            return None, False
+
+        if payload.get("code") != 0:
+            _throttle.warning(f"err:{endpoint}", f"{endpoint} 请求失败 {_fmt_code(payload)}")
+            return None, False
+
+        data = payload.get("data")
+        if isinstance(data, dict):
+            return data, False
+
+        # 全部 uid 均无效时 B 站返回的是空 list 而非 dict，直接透传会让调用方
+        # .items() 抛 AttributeError。
+        return None, isinstance(data, list) and not data
 
     async def get_user_info(self, uid: str) -> Optional[dict | str]:
         endpoint = "x/web-interface/card"

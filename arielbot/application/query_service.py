@@ -5,8 +5,12 @@ from typing import List, Optional
 from arielbot.domain.interfaces.api import BiliContentAPI
 from arielbot.domain.interfaces.repository import DynCacheRepository, SubChannelRepository
 from arielbot.domain.interfaces.renderer import DynRenderer, SubListRenderer, HelpRenderer
+from arielbot.paths import data_path
 
-_HELP_CACHE_PATH = os.path.join(os.getcwd(), "data", "help.png")
+
+def _help_cache_path() -> str:
+    """帮助图片缓存路径，每次按当前数据目录解析（支持 ARIEL_DATA_DIR）。"""
+    return data_path("data", "help.png")
 
 
 class QueryService:
@@ -70,7 +74,7 @@ class QueryService:
 
 
 def _ensure_help_dir() -> None:
-    os.makedirs(os.path.dirname(_HELP_CACHE_PATH) or ".", exist_ok=True)
+    os.makedirs(os.path.dirname(_help_cache_path()) or ".", exist_ok=True)
 
 
 def _read_help_cache() -> Optional[bytes]:
@@ -80,7 +84,7 @@ def _read_help_cache() -> Optional[bytes]:
     ``/help`` 会永久返回空图片且无法自愈。
     """
     try:
-        with open(_HELP_CACHE_PATH, "rb") as f:
+        with open(_help_cache_path(), "rb") as f:
             data = f.read()
     except OSError:
         return None
@@ -89,9 +93,10 @@ def _read_help_cache() -> Optional[bytes]:
 
 def _write_help_cache(data: bytes) -> None:
     """原子写入，避免中断时留下半截文件。"""
-    tmp_path = f"{_HELP_CACHE_PATH}.tmp"
+    path = _help_cache_path()
+    tmp_path = f"{path}.tmp"
     with open(tmp_path, "wb") as f:
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp_path, _HELP_CACHE_PATH)
+    os.replace(tmp_path, path)

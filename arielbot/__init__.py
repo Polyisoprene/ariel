@@ -1,8 +1,9 @@
 import click
 import json
-from os import path, getcwd, mkdir
+import os
 import dotenv
 import nonebot
+from arielbot.paths import data_dir, data_path
 
 
 env = {
@@ -31,8 +32,8 @@ main.add_command(run)
 
 
 def create_config():
-    env_file_path = path.join(getcwd(), ".env.prod")
-    if not path.exists(env_file_path):
+    env_file_path = data_path(".env.prod")
+    if not os.path.exists(env_file_path):
         for key, value in env.items():
             if isinstance(value, (list, dict)):
                 formatted = json.dumps(value, ensure_ascii=False)
@@ -47,7 +48,7 @@ def create_config():
 
 
 def create_plugins_dir():
-    plugins_dir_path = path.join(getcwd(), "plugins")
-    if not path.exists(plugins_dir_path):
-        mkdir(plugins_dir_path)
+    plugins_dir_path = data_path("plugins")
+    if not os.path.exists(plugins_dir_path):
+        os.makedirs(plugins_dir_path, exist_ok=True)
     
