@@ -15,7 +15,8 @@ class DynamicDetected:
 class LiveStatusChanged:
     uid: str
     uname: str
-    room_id: str
+    #: B 站返回的 room_id / live_status 均为整数，原声明为 str 与事实不符
+    room_id: int
     title: str
     cover_url: str
     is_live: bool
