@@ -57,24 +57,41 @@ class QueryService:
 
     async def get_help_image(self) -> bytes:
         loop = asyncio.get_running_loop()
-        exists = await loop.run_in_executor(None, os.path.exists, _HELP_CACHE_PATH)
-        if exists:
-            return await loop.run_in_executor(None, _read_help_cache)
+        cached = await loop.run_in_executor(None, _read_help_cache)
+        if cached:
+            return cached
         await loop.run_in_executor(None, _ensure_help_dir)
         img_bytes = await self._help_renderer.render()
+        if not img_bytes:
+            # 渲染失败时不写缓存，避免把空图固化下来
+            return img_bytes
         await loop.run_in_executor(None, _write_help_cache, img_bytes)
         return img_bytes
 
 
 def _ensure_help_dir() -> None:
-    os.makedirs(os.path.dirname(_HELP_CACHE_PATH), exist_ok=True)
+    os.makedirs(os.path.dirname(_HELP_CACHE_PATH) or ".", exist_ok=True)
 
 
-def _read_help_cache() -> bytes:
-    with open(_HELP_CACHE_PATH, "rb") as f:
-        return f.read()
+def _read_help_cache() -> Optional[bytes]:
+    """读取缓存；文件缺失、为空或损坏时返回 None 以触发重新渲染。
+
+    原实现只判断 ``os.path.exists``，一旦上次渲染被中断留下 0 字节文件，
+    ``/help`` 会永久返回空图片且无法自愈。
+    """
+    try:
+        with open(_HELP_CACHE_PATH, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    return data or None
 
 
 def _write_help_cache(data: bytes) -> None:
-    with open(_HELP_CACHE_PATH, "wb") as f:
+    """原子写入，避免中断时留下半截文件。"""
+    tmp_path = f"{_HELP_CACHE_PATH}.tmp"
+    with open(tmp_path, "wb") as f:
         f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp_path, _HELP_CACHE_PATH)
