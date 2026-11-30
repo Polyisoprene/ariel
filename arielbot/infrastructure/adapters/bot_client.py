@@ -22,7 +22,6 @@ class BotClient(BotClientABC):
     def __init__(self, client: Optional[httpx.AsyncClient] = None) -> None:
         self._http = client if client is not None else httpx.AsyncClient()
         self._own_client = client is None
-        self._cover_cache: dict[str, bytes] = {}
 
     async def send_group_msg(self, group_id: int, bot_id: int,
                               text: str = "", image: Optional[bytes] = None,
@@ -30,6 +29,7 @@ class BotClient(BotClientABC):
         try:
             bot: Bot = get_bot(str(bot_id))
         except (KeyError, ValueError):
+            # nonebot2 各版本 get_bot 在找不到 bot 时抛 KeyError 或 ValueError
             logger.warning(f"Bot {bot_id} not connected, skip sending message to group {group_id}")
             return
         message = MessageSegment.text(text)
@@ -50,14 +50,10 @@ class BotClient(BotClientABC):
             )
 
     async def _download_image(self, url: str) -> Optional[bytes]:
-        cached = self._cover_cache.get(url)
-        if cached is not None:
-            return cached
         try:
             resp = await self._http.get(url, headers=_IMAGE_HEADERS,
                                         follow_redirects=True)
             resp.raise_for_status()
-            self._cover_cache[url] = resp.content
             return resp.content
         except Exception as e:
             logger.warning(f"下载封面图片失败 {url}: {e}")

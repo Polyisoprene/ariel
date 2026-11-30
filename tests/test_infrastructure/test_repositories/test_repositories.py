@@ -60,8 +60,10 @@ class TestSubRepositories:
     @pytest.fixture
     async def db(self, tmp_path):
         manager = DatabaseManager(str(tmp_path / "test.sqlite"))
-        async with manager.transaction():
-            yield manager
+        # 用 initialize() 建表，而不是长期占着一个事务：
+        # 事务是按 Task 归属的，夹具里开着会在测试体内再次进入时被锁挡住
+        await manager.initialize()
+        yield manager
 
     @pytest.mark.asyncio
     async def test_sub_target_repository(self, db):

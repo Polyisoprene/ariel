@@ -1,6 +1,8 @@
 from nonebot import logger
 from arielbot.domain.events import DynamicDetected, LiveStatusChanged
+from arielbot.domain.events import BotConnected, BotDisconnected, BotShutdown
 from arielbot.domain.interfaces.bot_client import BotClient
+from arielbot.application.bot_status_service import BotStatusService
 
 
 class DynPushHandler:
@@ -44,3 +46,17 @@ class LivePushHandler:
                 logger.error(
                     f"发送直播推送失败 group={gid} bot={bid}: {e}"
                 )
+
+
+class BotLifecycleHandler:
+    def __init__(self, bot_status_service: BotStatusService):
+        self._service = bot_status_service
+
+    async def on_connect(self, event: BotConnected) -> None:
+        await self._service.on_bot_connect(event.bot_id)
+
+    async def on_disconnect(self, event: BotDisconnected) -> None:
+        await self._service.on_bot_disconnect(event.bot_id)
+
+    async def on_shutdown(self, event: BotShutdown) -> None:
+        await self._service.shutdown_all()

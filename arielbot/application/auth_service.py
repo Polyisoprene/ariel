@@ -67,7 +67,7 @@ class AuthService:
             await send("cookie 解析失败")
             return
 
-        # save 内部已在同一事务中清空旧 cookie 并写入新 cookie,保证原子性
+        # save 内部已在同一事务中清空旧记录并写入新记录，保证原子性
         await self._cookie_repo.save(
             self._serialize_cookie(cookies), refresh_token
         )

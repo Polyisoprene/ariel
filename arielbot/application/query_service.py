@@ -9,8 +9,8 @@ from arielbot.paths import data_path
 
 
 def _help_cache_path() -> str:
-    # 函数内解析(而非模块级常量),避免 import 时冻结工作目录
-    return data_path(os.path.join("data", "help.png"))
+    """帮助图片缓存路径，每次按当前数据目录解析（支持 ARIEL_DATA_DIR）。"""
+    return data_path("data", "help.png")
 
 
 class QueryService:
@@ -61,25 +61,42 @@ class QueryService:
 
     async def get_help_image(self) -> bytes:
         loop = asyncio.get_running_loop()
-        path = _help_cache_path()
-        exists = await loop.run_in_executor(None, os.path.exists, path)
-        if exists:
-            return await loop.run_in_executor(None, _read_help_cache, path)
-        await loop.run_in_executor(None, _ensure_help_dir, path)
+        cached = await loop.run_in_executor(None, _read_help_cache)
+        if cached:
+            return cached
+        await loop.run_in_executor(None, _ensure_help_dir)
         img_bytes = await self._help_renderer.render()
-        await loop.run_in_executor(None, _write_help_cache, path, img_bytes)
+        if not img_bytes:
+            # 渲染失败时不写缓存，避免把空图固化下来
+            return img_bytes
+        await loop.run_in_executor(None, _write_help_cache, img_bytes)
         return img_bytes
 
 
-def _ensure_help_dir(path: str) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+def _ensure_help_dir() -> None:
+    os.makedirs(os.path.dirname(_help_cache_path()) or ".", exist_ok=True)
 
 
-def _read_help_cache(path: str) -> bytes:
-    with open(path, "rb") as f:
-        return f.read()
+def _read_help_cache() -> Optional[bytes]:
+    """读取缓存；文件缺失、为空或损坏时返回 None 以触发重新渲染。
+
+    原实现只判断 ``os.path.exists``，一旦上次渲染被中断留下 0 字节文件，
+    ``/help`` 会永久返回空图片且无法自愈。
+    """
+    try:
+        with open(_help_cache_path(), "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    return data or None
 
 
-def _write_help_cache(path: str, data: bytes) -> None:
-    with open(path, "wb") as f:
+def _write_help_cache(data: bytes) -> None:
+    """原子写入，避免中断时留下半截文件。"""
+    path = _help_cache_path()
+    tmp_path = f"{path}.tmp"
+    with open(tmp_path, "wb") as f:
         f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp_path, path)

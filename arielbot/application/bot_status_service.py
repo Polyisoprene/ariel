@@ -17,9 +17,9 @@ class BotStatusService:
             if not active:
                 return "bot已经为关闭状态"
             return "bot已经为开启状态"
-        # 注意:bot_active(连接状态)只由连接/断开钩子管理,
-        # 推送开关(/bot_on /bot_off)不应改动它
         await self._repo.update_push(bot_id, group_id, active)
+        # bot_active 反映的是「bot 是否在线」，由 on_bot_connect/disconnect 维护；
+        # 单个群改推送开关不应顺手改写其它群的在线状态
         return "bot关闭成功" if not active else "bot开启成功"
 
     async def is_bot_active(self, bot_id: int, group_id: int) -> bool:

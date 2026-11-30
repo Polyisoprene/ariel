@@ -24,16 +24,41 @@ class TestBiliCookie:
         assert parse_login_cookie({"url": ""}) is None
 
     def test_parse_login_cookie_extracts_sessdata_expiry(self):
-        # SESSDATA base64 解码后末 4 字节为小端时间戳
-        payload = b"prefix" + struct.pack("<I", 1750000000)
-        sessdata = base64.b64encode(payload).decode()
-        result = {"url": f"http://x?SESSDATA={sessdata}"}
+        # 现行 SESSDATA 形如 <hash>,<expire_ts>,<md5>，整体 URL 编码，不是 base64
+        result = {
+            "url": "http://x?SESSDATA=abc%2C1750000000%2Cdeadbeef&bili_jct=jct"
+        }
         cookies = parse_login_cookie(result)
+        assert cookies is not None
         assert cookies["Expires"] == "1750000000"
 
+    def test_parse_login_cookie_uses_set_cookie_jar(self):
+        # 扫码成功时登录态只在 poll 响应的 Set-Cookie 里，url 只是 crossDomain 票据
+        result = {
+            "url": "https://passport.biligame.com/x/passport-login/web/crossDomain"
+                   "?ticket=xxx&gourl=y&first_domain=.bilibili.com",
+            "cookies": {
+                "SESSDATA": "abc%2C1750000000%2Cdeadbeef",
+                "bili_jct": "jct",
+                "DedeUserID": "1",
+            },
+        }
+        cookies = parse_login_cookie(result)
+        assert cookies is not None
+        assert cookies["bili_jct"] == "jct"
+        assert cookies["Expires"] == "1750000000"
+
+    def test_parse_login_cookie_rejects_crossdomain_ticket(self):
+        # 只有 ticket/first_domain 时不能当登录态写库
+        result = {
+            "url": "https://passport.biligame.com/x/passport-login/web/crossDomain"
+                   "?ticket=xxx&gourl=y&first_domain=.bilibili.com",
+        }
+        assert parse_login_cookie(result) is None
+
     def test_parse_login_cookie_short_sessdata(self):
-        # 合法 base64 但解码后不足 4 字节,无法解析过期时间
-        result = {"url": "http://x?SESSDATA=YQ=="}
+        # SESSDATA 里没有逗号分段时无法解析过期时间，但不影响登录态本身
+        result = {"url": "http://x?SESSDATA=YQ==&bili_jct=jct"}
         cookies = parse_login_cookie(result)
         assert cookies is not None
         assert "Expires" not in cookies
