@@ -1,6 +1,8 @@
 import re
+import json
 import time
 import asyncio
+import hashlib
 import httpx
 import pickle
 import binascii
@@ -11,6 +13,7 @@ from Crypto.PublicKey import RSA
 from Crypto.Cipher import PKCS1_OAEP
 from http.cookies import SimpleCookie
 from datetime import datetime, timezone
+from urllib.parse import unquote
 from arielbot.domain.interfaces.api import BiliAuthAPI
 from arielbot.domain.interfaces.repository import CookieRepository
 
@@ -29,6 +32,37 @@ _REFRESH_CSRF_PATTERN = re.compile(
     r'<div\s+id\s*=\s*["\']1-name["\']\s*>(.*?)</div>', flags=re.DOTALL
 )
 
+#: 主动续期阈值：剩余有效期不足 1 小时才续，与 info 接口的 refresh 标记互为补充
+_EXPIRE_MARGIN = 3600
+#: 同一份 cookie 两次续期之间的最小间隔，避免续期失败时反复打接口
+_REFRESH_MIN_INTERVAL = 600.0
+#: 失效后重新载入数据库的最小间隔
+_RELOAD_MIN_INTERVAL = 60.0
+
+
+def _fingerprint(cookie: Optional[dict]) -> str:
+    """给 cookie 内容算一个稳定指纹，用来判断"库里的 cookie 有没有换过"。"""
+    if not cookie:
+        return ""
+    try:
+        raw = json.dumps({k: v for k, v in cookie.items() if k != "Expires"},
+                         sort_keys=True, ensure_ascii=False, default=str)
+    except Exception:
+        raw = repr(sorted(map(str, cookie.items())))
+    return hashlib.sha1(raw.encode()).hexdigest()
+
+
+def _sessdata_expiry(cookie: dict) -> Optional[int]:
+    """SESSDATA 形如 ``<hash>,<expire_ts>,<md5>``（URL 编码），第二段是过期时间。"""
+    raw = cookie.get("SESSDATA")
+    if not raw:
+        return None
+    try:
+        ts = int(unquote(str(raw)).split(",")[1])
+    except (IndexError, ValueError):
+        return None
+    return ts if ts > 0 else None
+
 
 class BiliAuthAdapter(BiliAuthAPI):
     def __init__(self) -> None:
@@ -45,10 +79,16 @@ class BiliAuthAdapter(BiliAuthAPI):
             response = await self._client.get(url, headers=self.headers)
             response.raise_for_status()
             data = response.json()
-            self.qrcode_key = data["data"]["qrcode_key"]
-            return data["data"]["url"]
+            payload = data.get("data") or {}
+            key = payload.get("qrcode_key")
+            url_ = payload.get("url")
+            if not key or not url_:
+                logger.error(f"获取二维码失败: code={data.get('code')} msg={data.get('message')!r}")
+                return None
+            self.qrcode_key = key
+            return url_
         except Exception as e:
-            logger.error(e)
+            logger.error(f"获取二维码异常: {e!r}")
             return None
 
     async def poll_scan(self) -> Optional[dict]:
@@ -59,13 +99,39 @@ class BiliAuthAdapter(BiliAuthAPI):
         try:
             response = await self._client.get(url, headers=self.headers, params=params)
             response.raise_for_status()
-            return response.json()["data"]
+            data = response.json().get("data")
+            if not isinstance(data, dict):
+                logger.error("扫码轮询返回了非字典数据")
+                return None
+            # 扫码成功时登录态只出现在本响应的 Set-Cookie 头里，响应体的 url
+            # 仅是 passport.biligame.com 的一次性 crossDomain 票据，
+            # 必须从 client 的 cookie jar 取值并随结果带出去。
+            if data.get("code") == 0:
+                jar = {c.name: c.value for c in self._client.cookies.jar}
+                if jar:
+                    data["cookies"] = jar
+            return data
         except Exception as e:
-            logger.error(e)
+            logger.error(f"扫码轮询异常: {e!r}")
             return None
 
 
 class CookieManager:
+    """管理 B 站 cookie 的生命周期。
+
+    状态模型::
+
+        NO_COOKIE ──load──> ACTIVE ──API 返回 -101──> INVALID
+                    ^            ^                      │
+                    │            └──库里的 cookie 变了──┘
+                    └──库为空─────┘
+
+    只有 ACTIVE 状态对外提供 cookie。INVALID 状态下会记住"这份 cookie 是坏的"
+    的指纹：只要数据库里的 cookie 没被换成新的，就一直不对外提供，从而避免
+    拿着坏 cookie 每 8 秒撞一次接口刷日志。用户重新 /login 换了 cookie 之后
+    指纹变化，状态自动回到 ACTIVE。
+    """
+
     def __init__(self, cookie_repo: CookieRepository) -> None:
         self._cookie_repo: CookieRepository = cookie_repo
         self._cookie: Optional[dict] = None
@@ -73,6 +139,12 @@ class CookieManager:
         self._refresh_lock: asyncio.Lock = asyncio.Lock()
         self.headers = _HEADERS.copy()
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(30.0))
+
+        # --- 状态机字段 ---
+        self._invalid: bool = False
+        self._invalid_fingerprint: str = ""
+        self._last_reload_at: float = -1e9
+        self._last_refresh_at: float = -1e9
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -85,64 +157,170 @@ class CookieManager:
     def refresh_token(self) -> Optional[str]:
         return self._refresh_token
 
+    @property
+    def is_logged_in(self) -> bool:
+        return bool(self._cookie) and not self._invalid
+
+    # ------------------------------------------------------------------ 对外接口
+
     async def ensure_cookie(self) -> Optional[dict]:
-        if self._cookie is None:
-            async with self._refresh_lock:
-                if self._cookie is None:
-                    await self.load_cookie()
-        return self._cookie
+        if self._cookie is not None and not self._invalid:
+            return self._cookie
+
+        async with self._refresh_lock:
+            if self._cookie is not None and not self._invalid:
+                return self._cookie
+
+            now = time.monotonic()
+            if now - self._last_reload_at < _RELOAD_MIN_INTERVAL:
+                return None
+            self._last_reload_at = now
+            await self.load_cookie()
+
+            if self._invalid:
+                logger.warning("cookie 仍处于失效状态，本轮跳过（等待重新登录）")
+                return None
+            return self._cookie
+
+    async def mark_invalid(self, reason: str) -> None:
+        """API 返回 -101 时调用：作废当前 cookie，并记住它的指纹。"""
+        async with self._refresh_lock:
+            if self._cookie is None or self._invalid:
+                return
+            self._invalid = True
+            self._invalid_fingerprint = _fingerprint(self._cookie)
+            logger.error(
+                f"cookie 已失效（{reason}），在重新登录或换发成功前暂停接口调用"
+            )
 
     async def load_cookie(self) -> None:
         result = await self._cookie_repo.get()
         if result is None:
+            if self._cookie is not None:
+                logger.warning("数据库中的 cookie 记录已被清除，进入未登录状态")
+            self._cookie = None
+            self._refresh_token = None
+            self._invalid = False
+            self._invalid_fingerprint = ""
             logger.info("未登录")
             return
+
         self._refresh_token = result[1]
-        self._cookie = pickle.loads(result[0])
+        try:
+            loaded = pickle.loads(result[0])
+        except Exception as e:
+            logger.error(f"cookie 反序列化失败，视为未登录: {e!r}")
+            self._cookie = None
+            self._invalid = False
+            self._invalid_fingerprint = ""
+            return
+
+        fp = _fingerprint(loaded)
+        was_invalid = self._invalid
+        if was_invalid and fp == self._invalid_fingerprint:
+            # 库里的还是那份坏 cookie，保持失效，不对接接口
+            self._cookie = loaded
+            return
+
+        self._cookie = loaded
+        self._invalid = False
+        self._invalid_fingerprint = ""
+        if was_invalid:
+            logger.info("检测到数据库中的 cookie 已更新，登录态重新激活")
         await self._check_expire()
+
+    # ------------------------------------------------------------------ 续期
 
     async def _check_expire(self) -> None:
         if self._cookie is None:
             return
-        cookie_expire = self._cookie.get("Expires")
-        if cookie_expire is None:
-            await self._refresh_cookie()
-            return
-        now = int(time.time())
-        if int(cookie_expire) - now > 3600:
-            return
-        await self._refresh_cookie()
 
-    async def _refresh_cookie(self) -> None:
-        correspond_path = await self._get_correspond_path()
-        if correspond_path is None:
+        # 先问 B 站这份 cookie 需不需要续（refresh 标记是官方判断依据）
+        info = await self._get_cookie_info()
+        if info is not None:
+            if not info.get("refresh"):
+                return
+            timestamp = info.get("timestamp")
+            if isinstance(timestamp, int):
+                await self._refresh_cookie(timestamp)
+                return
+            logger.warning("cookie/info 未返回有效的 timestamp，跳过一次续期")
             return
-        refresh_csrf = await self._get_refresh_csrf(correspond_path)
-        if refresh_csrf is None:
-            return
-        new_data = await self._get_new_cookie(refresh_csrf)
-        if new_data is None:
-            return
-        self._cookie = new_data[0]
-        new_token = new_data[1]
-        await self._cookie_repo.update(
-            pickle.dumps(self._cookie), new_token, self._refresh_token
-        )
-        self._refresh_token = new_token
 
-    async def _get_correspond_path(self) -> Optional[str]:
-        params = {"csrf": self._cookie.get("bili_jct", "")}
-        url = "https://passport.bilibili.com/x/passport-login/web/cookie/info"
+        # info 拿不到时退化为本地过期时间判断
+        expires = _sessdata_expiry(self._cookie) or self._cookie.get("Expires")
         try:
-            response = await self._client.get(url, headers=self.headers, params=params, cookies=self._cookie)
-            cipher = PKCS1_OAEP.new(_RSA_KEY, SHA256)
-            encrypted = cipher.encrypt(
-                f"refresh_{response.json()['data']['timestamp']}".encode()
+            remaining = int(expires) - int(time.time())
+        except (TypeError, ValueError):
+            return
+        if remaining > _EXPIRE_MARGIN:
+            return
+        timestamp = int(time.time())
+        await self._refresh_cookie(timestamp)
+
+    async def _get_cookie_info(self) -> Optional[dict]:
+        url = "https://passport.bilibili.com/x/passport-login/web/cookie/info"
+        params = {"csrf": self._cookie.get("bili_jct", "")}
+        try:
+            response = await self._client.get(
+                url, headers=self.headers, params=params, cookies=self._cookie
             )
+            response.raise_for_status()
+            payload = response.json()
+            data = payload.get("data")
+            if not isinstance(data, dict):
+                logger.warning(
+                    f"cookie/info 响应异常: code={payload.get('code')} "
+                    f"msg={payload.get('message')!r}"
+                )
+                return None
+            return data
+        except Exception as e:
+            logger.warning(f"cookie/info 请求异常: {e!r}")
+            return None
+
+    def _encrypt_correspond_path(self, timestamp: int) -> Optional[str]:
+        try:
+            cipher = PKCS1_OAEP.new(_RSA_KEY, SHA256)
+            encrypted = cipher.encrypt(f"refresh_{timestamp}".encode())
             return binascii.b2a_hex(encrypted).decode()
         except Exception as e:
-            logger.error(e)
+            logger.error(f"生成 correspond_path 失败: {e!r}")
             return None
+
+    async def _refresh_cookie(self, timestamp: int) -> None:
+        now = time.monotonic()
+        if now - self._last_refresh_at < _REFRESH_MIN_INTERVAL:
+            return
+        self._last_refresh_at = now
+
+        correspond_path = self._encrypt_correspond_path(timestamp)
+        if correspond_path is None:
+            logger.error("cookie 续期中止：correspond_path 生成失败")
+            return
+
+        refresh_csrf = await self._get_refresh_csrf(correspond_path)
+        if refresh_csrf is None:
+            logger.error("cookie 续期中止：未能获取 refresh_csrf")
+            return
+
+        new_data = await self._get_new_cookie(refresh_csrf)
+        if new_data is None:
+            logger.error("cookie 续期中止：换发新 cookie 失败")
+            return
+
+        new_cookie, new_token = new_data
+        try:
+            await self._cookie_repo.update(
+                pickle.dumps(new_cookie), new_token, self._refresh_token
+            )
+        except Exception as e:
+            logger.error(f"cookie 续期成功但写库失败，内存态已更新: {e!r}")
+        self._cookie = new_cookie
+        self._refresh_token = new_token
+        self._invalid = False
+        self._invalid_fingerprint = ""
+        logger.info("cookie 续期成功")
 
     async def _get_refresh_csrf(self, correspond_path: str) -> Optional[str]:
         url = f"https://www.bilibili.com/correspond/1/{correspond_path}"
@@ -150,11 +328,11 @@ class CookieManager:
             response = await self._client.get(url, headers=self.headers, cookies=self._cookie)
             match = _REFRESH_CSRF_PATTERN.search(response.text)
             if not match:
+                logger.warning("correspond 页面中未找到 refresh_csrf（选择器可能已失效）")
                 return None
             return match.group(1).strip()
         except Exception as e:
-            logger.error("get refresh_csrf error")
-            logger.error(e)
+            logger.error(f"获取 refresh_csrf 异常: {e!r}")
             return None
 
     async def _get_new_cookie(self, refresh_csrf: str) -> Optional[tuple]:
@@ -166,38 +344,70 @@ class CookieManager:
             "refresh_token": self._refresh_token,
         }
         try:
-            response = await self._client.post(url, headers=self.headers, data=data, cookies=self._cookie)
-            resp_data = response.json()
-            new_refresh_token = resp_data["data"]["refresh_token"]
-            new_cookies = [v for k, v in response.headers.multi_items() if k.lower() == "set-cookie"]
-            parsed_cookies = [self._parse_cookie_attributes(c) for c in new_cookies]
-            if not parsed_cookies:
-                return None
-            expires = parsed_cookies[0].get("expires")
-            if not expires:
-                logger.error("Set-Cookie has no Expires attribute, cookie refresh failed")
-                return None
-            dt = datetime.strptime(expires, "%a, %d %b %Y %H:%M:%S GMT").replace(
-                tzinfo=timezone.utc
+            response = await self._client.post(
+                url, headers=self.headers, data=data, cookies=self._cookie
             )
-            new_cookie = {}
-            timestamp = int(dt.timestamp())
-            for item in parsed_cookies:
+            payload = response.json()
+            body = payload.get("data")
+            if payload.get("code") != 0 or not isinstance(body, dict):
+                logger.error(
+                    f"cookie 换发被拒绝: code={payload.get('code')} msg={payload.get('message')!r}"
+                )
+                return None
+            new_refresh_token = body.get("refresh_token")
+            if not new_refresh_token:
+                logger.error("cookie 换发响应缺少 refresh_token")
+                return None
+
+            raw_set_cookies = [
+                v for k, v in response.headers.multi_items() if k.lower() == "set-cookie"
+            ]
+            parsed = [
+                p for p in (self._parse_cookie_attributes(c) for c in raw_set_cookies) if p
+            ]
+            if not parsed:
+                logger.error("cookie 换发响应没有可解析的 Set-Cookie")
+                return None
+
+            new_cookie: dict[str, str] = {}
+            expiry: Optional[int] = None
+            for item in parsed:
                 new_cookie[item["name"]] = item["value"]
-            new_cookie["Expires"] = str(timestamp)
+                if item.get("expires") and expiry is None:
+                    try:
+                        dt = datetime.strptime(
+                            item["expires"], "%a, %d %b %Y %H:%M:%S GMT"
+                        ).replace(tzinfo=timezone.utc)
+                        expiry = int(dt.timestamp())
+                    except ValueError:
+                        pass
+
+            # 从 SESSDATA 兜底取过期时间，避免因个别 Set-Cookie 缺 Expires 而整体失败
+            if expiry is None:
+                expiry = _sessdata_expiry(new_cookie)
+            if expiry is not None:
+                new_cookie["Expires"] = str(expiry)
+            elif "Expires" not in new_cookie:
+                logger.warning("换发的新 cookie 无法确定过期时间，将在下次加载时重新探测")
+
+            if "SESSDATA" not in new_cookie or "bili_jct" not in new_cookie:
+                logger.error(f"换发的新 cookie 关键字段缺失: {sorted(new_cookie)}")
+                return None
             return (new_cookie, new_refresh_token)
         except Exception as e:
-            logger.error("get new cookie error")
-            logger.error(e)
+            logger.error(f"cookie 换发异常: {e!r}")
             return None
 
-    def _parse_cookie_attributes(self, cookie_str: str) -> dict:
+    def _parse_cookie_attributes(self, cookie_str: str) -> Optional[dict]:
         cookie = SimpleCookie()
-        cookie.load(cookie_str)
-        for key, morsel in cookie.items():
+        try:
+            cookie.load(cookie_str)
+        except Exception:
+            return None
+        for _, morsel in cookie.items():
             return {
-                "name": key,
+                "name": morsel.key,
                 "value": morsel.value,
                 "expires": morsel.get("expires", None),
             }
-        return {}
+        return None
