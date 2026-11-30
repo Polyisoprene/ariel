@@ -1,3 +1,4 @@
+from nonebot import logger
 from arielbot.domain.events import DynamicDetected, LiveStatusChanged
 from arielbot.domain.events import BotConnected, BotDisconnected, BotShutdown
 from arielbot.domain.interfaces.bot_client import BotClient
@@ -14,9 +15,14 @@ class DynPushHandler:
                 f"{event.uname}发布了新动态:\n\n"
                 f"传送门→https://t.bilibili.com/{event.dyn_id}"
             )
-            await self._client.send_group_msg(
-                gid, bid, message, image=event.rendered_image
-            )
+            try:
+                await self._client.send_group_msg(
+                    gid, bid, message, image=event.rendered_image
+                )
+            except Exception as e:
+                logger.error(
+                    f"发送动态推送失败 group={gid} bot={bid}: {e}"
+                )
 
 
 class LivePushHandler:
@@ -32,9 +38,14 @@ class LivePushHandler:
                 f"标题：{event.title}\n\n"
                 f"传送门：https://live.bilibili.com/{event.room_id}"
             )
-            await self._client.send_group_msg(
-                gid, bid, message, cover=event.cover_url
-            )
+            try:
+                await self._client.send_group_msg(
+                    gid, bid, message, cover=event.cover_url
+                )
+            except Exception as e:
+                logger.error(
+                    f"发送直播推送失败 group={gid} bot={bid}: {e}"
+                )
 
 
 class BotLifecycleHandler:

@@ -18,6 +18,8 @@ class BotStatusService:
                 return "bot已经为关闭状态"
             return "bot已经为开启状态"
         await self._repo.update_push(bot_id, group_id, active)
+        if active:
+            await self._repo.update_active(bot_id, True)
         return "bot关闭成功" if not active else "bot开启成功"
 
     async def is_bot_active(self, bot_id: int, group_id: int) -> bool:
